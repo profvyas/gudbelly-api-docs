@@ -19,6 +19,8 @@ This guide explains how to integrate with the GudBelly External API to access pr
 | `/createCategoryExternal` | POST | ✅ Live |
 | `/external/updateProduct/:id` | POST | ✅ Live |
 | `/external/updateOrder/:orderId` | POST | ✅ Live |
+| `/external/orders/:orderId/rider-tracking` | POST | ✅ Live |
+| `/external/orders/:orderId/status` | GET | Not live yet |
 
 ## Base URL
 
@@ -315,7 +317,9 @@ If multiple tracking records exist for the same `orderId`, the server returns th
 | Field | Notes |
 |-------|--------|
 | `status` | `assigned`, `pickedup`, `in_transit`, or `dropped` |
-| `orderId`, `riderId` | Business order id; assigned rider (populated object below) |
+| `orderId`, `riderId` | Business order id; assigned FilFlo rider (populated object below). `riderId` is absent when the rider comes from your delivery app. |
+| `rider` | Rider from your delivery app: `{ id, name, phone, vehicleNumber? }`. Set by [rider tracking](RIDER-TRACKING.md) updates. |
+| `estimatedArrivalAt` | ISO date, when your delivery app sent one |
 | `pickupLocation`, `dropLocation` | `{ latitude, longitude, address? }` |
 | `currentLocation` | On the **task**: `{ latitude?, longitude?, recordedAt? }` when live transit updates have been written to this record |
 | `locationHistory` | Array of `{ latitude, longitude, recordedAt }` for the task |
@@ -707,7 +711,7 @@ Creates an order using the same handler as `POST /api/v1/createOrder`; only auth
 
 | `shippingAddress`  | string **or** object | Delivery address. If object: must include `address` (string). Optional: `dropLatitude`, `dropLongitude` (numbers). |
 
-| `currentLocation`  | object | `{ "latitude": number, "longitude": number }` |
+| `warehouseLocation`  | object | Pickup point: `{ "latitude": number, "longitude": number }`. The old name `currentLocation` is deprecated but still accepted for now. |
 
 | `listOfProducts`   | array  | At least one line item (see below). |
 
@@ -776,7 +780,9 @@ Each item must identify a product **either** by MongoDB id **or** by SKU:
 
 | `location`              | string | `Gudbelly Warehouse` |
 
-| `latitude`, `longitude` | number | Sets `currentLocation` when both present |
+| `latitude`, `longitude` | number | Sets `warehouseLocation` when both present |
+
+| `disallowRiderAssignment` | boolean | `false`. Send `true` when your delivery app delivers the order, so FilFlo never assigns its own rider. [Rider tracking](RIDER-TRACKING.md) updates are rejected without it. |
 
 | `meta`                  | object | `{}` |
 
@@ -1030,10 +1036,10 @@ This endpoint lets partners update order location and shipping details using API
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `orderId` | string | yes | Must match the target order id |
-| `currentLocation` | object | conditional | Required when missing in both DB and payload |
+| `warehouseLocation` | object | conditional | Pickup point. Required when missing in both DB and payload. |
 | `shippingAddress` | object | conditional | Required when missing in both DB and payload |
 
-`currentLocation` format:
+`warehouseLocation` format:
 
 ```json
 { "latitude": 12.9716, "longitude": 77.5946 }
@@ -1054,7 +1060,7 @@ This endpoint lets partners update order location and shipping details using API
 ```json
 {
   "orderId": "GUD-ORD-0001",
-  "currentLocation": { "latitude": 12.9716, "longitude": 77.5946 },
+  "warehouseLocation": { "latitude": 12.9716, "longitude": 77.5946 },
   "shippingAddress": {
     "address": "MG Road, Bengaluru",
     "dropLatitude": 12.975,
@@ -1066,9 +1072,26 @@ This endpoint lets partners update order location and shipping details using API
 ### Validation
 
 - `orderId` is required.
-- If `currentLocation` is missing in both DB and payload, the API returns an error.
+- `currentLocation` has been renamed to `warehouseLocation`. The old name is deprecated but still accepted for now, so please switch to `warehouseLocation`. If you send both, `warehouseLocation` is used. Order details in responses and events always use `warehouseLocation`. Live tracking still uses `currentLocation` for the position of the rider.
+- If `warehouseLocation` is missing in both DB and payload, the API returns an error.
 - If `shippingAddress` is missing in both DB and payload, the API returns an error.
-- Final `currentLocation.latitude` / `currentLocation.longitude` and `shippingAddress.dropLatitude` / `shippingAddress.dropLongitude` must be valid numbers.
+- Final `warehouseLocation.latitude` / `warehouseLocation.longitude` and `shippingAddress.dropLatitude` / `shippingAddress.dropLongitude` must be valid numbers.
+
+---
+
+## 11. Rider tracking (delivery app)
+
+`POST /api/v1/external/orders/:orderId/rider-tracking` sends rider details, delivery status and live location from your delivery app to a FilFlo order.
+
+See the [rider tracking integration guide](RIDER-TRACKING.md) for the fields, examples, error codes and go-live checklist.
+
+---
+
+## 12. Get order status
+
+`GET /api/v1/external/orders/:orderId/status` returns the current status of an order. Use it to catch up after your connection to the event stream drops. This endpoint is not live yet.
+
+See [Recover missed events](EXTERNAL-PARTNER-EVENTS-SSE.md#recover-missed-events) for the steps, response and error codes.
 
 ---
 

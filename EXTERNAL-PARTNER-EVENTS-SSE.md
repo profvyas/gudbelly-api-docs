@@ -102,7 +102,7 @@ data: {"orderId":"GUD-ORD-0058","partnerStatus":"out_for_delivery","timestamp":"
 - **Holds send `on_hold`, then `approved` when the order resumes.** That second `approved` is not a new order or a second approval, so do not repeat one-time actions such as customer notifications.
 - **Statuses can repeat or go back.** For example, an order held after `ready` sends `on_hold` and `approved`, and may then send `packed` and `ready` again.
 - **New orders send no event** until they are approved.
-- **Missed events are not resent.** Changes made while you are disconnected are not delivered after you reconnect.
+- **Missed events are not resent.** Changes made while you are disconnected are not delivered after you reconnect. See [Recover missed events](#recover-missed-events).
 - **Related events are still sent.** `order_fulfilled` accompanies `ready` when an order is fully fulfilled in the warehouse, and `order_delivered` accompanies `delivered` when a rider completes the delivery. Their `orderStatus` field can use different names (e.g. `rider_assigned` instead of `ready`), so use `partnerStatus` from `order_status_changed` for the status you display.
 
 ### `order_fulfilled`
@@ -122,7 +122,7 @@ Emitted when an order is **fully** warehouse-fulfilled (`POST /api/v1/fulfillOrd
 
 ### `order_delivered`
 
-Emitted when a rider marks delivery complete and the order is updated to **delivered** (delivery status update flow).
+Emitted when a rider marks delivery complete and the order is updated to **delivered**, either in FilFlo or through a [rider tracking](RIDER-TRACKING.md) update from your delivery app.
 
 **`data` JSON:**
 
@@ -131,7 +131,7 @@ Emitted when a rider marks delivery complete and the order is updated to **deliv
 | `orderStatus` | string | e.g. `delivered` |
 | `order` | object | Full order after update. |
 | `orderId` | string | Business order id. |
-| `riderId` | string | Rider id from the request. |
+| `riderId` | string | Rider id from the request: the FilFlo rider id, or your own rider id for [rider tracking](RIDER-TRACKING.md) updates. |
 | `timestamp` | string | ISO-8601 |
 
 ### `inventory_inward`
@@ -149,6 +149,63 @@ Emitted when a batch **inventory inward** (QR/EAN scan inward) succeeds, **befor
 | `timestamp` | string | ISO-8601 |
 
 > **Note:** Additional fields may be added later; clients should tolerate unknown properties.
+
+## Recover missed events
+
+> **Not live yet.** FilFlo will confirm when the status endpoint is available.
+
+After a disconnect, look up the current status of your open orders:
+
+1. Reconnect to the event stream and wait for `connected`. Do this first, so no change is lost while you catch up.
+2. For each order that you have not yet recorded as `delivered` or `cancelled`, call the status endpoint.
+3. For each order, keep the status with the latest `timestamp`, whether it came from an event or from the endpoint.
+
+Do the same when your app starts. You get the current status only, not the steps in between.
+
+This covers order status. The endpoint does not return the other details in `order_fulfilled` and `order_delivered`. After missing `inventory_inward` events, get the current stock from `GET /api/v1/external/products/availability`.
+
+### Get order status
+
+```http
+GET /api/v1/external/orders/{orderId}/status
+x-api-key: YOUR_API_KEY
+```
+
+```bash
+curl "https://backend.gudbelly.filflo.in/api/v1/external/orders/GUD-ORD-0058/status" \
+  -H "x-api-key: YOUR_API_KEY"
+```
+
+**Response (`200`):**
+
+```json
+{
+  "success": true,
+  "message": "Order status fetched successfully.",
+  "timestamp": "2026-12-29T07:45:10.120Z",
+  "data": {
+    "orderId": "GUD-ORD-0058",
+    "partnerStatus": "out_for_delivery",
+    "timestamp": "2026-12-29T07:45:10.120Z"
+  }
+}
+```
+
+`data` has the same fields as [`order_status_changed`](#order_status_changed):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `orderId` | string | Business order id |
+| `partnerStatus` | string \| null | Current status, with the same values as in the event. `null` means the order is waiting for approval. |
+| `timestamp` | string | ISO-8601, UTC. When the status was looked up, not when it changed. |
+
+**Errors:**
+
+| HTTP status | Code | Meaning | What to do |
+|-------------|------|---------|------------|
+| 401 | None | The API key is missing or wrong | Check the `x-api-key` header |
+| 404 | `ORDER_NOT_FOUND` | FilFlo has no order with this ID | Check the order ID |
+| 500 | `SERVER_ERROR` | Something failed in FilFlo | Retry after a few seconds |
 
 ## Client examples
 
